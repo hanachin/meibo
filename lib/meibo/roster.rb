@@ -147,25 +147,26 @@ module Meibo
     private
 
     def write(zipfile)
-      manifest = build_manifest
-      zipfile.get_output_stream(Manifest.filename) do |f|
-        f.puts Manifest.header_fields.to_csv
-        manifest.to_a.each do |row|
-          f.puts row.to_csv
-        end
-      end
+      write_manifest(zipfile)
       file_properties.each do |file_attribute, processing_mode|
-        next if processing_mode.absent?
+        filename = Manifest.filename_for(file_attribute)
+        if processing_mode.absent?
+          zipfile.remove(filename) if zipfile.find_entry(filename)
+          next
+        end
 
         klass = profile.data_model_for(file_attribute)
-        filename = Manifest.filename_for(file_attribute)
-        data = data_for(file_attribute)
         zipfile.get_output_stream(filename) do |f|
           f.puts klass.header_fields.to_csv
-          data.each do |row|
-            f.puts row.to_csv(write_converters: klass.write_converters)
-          end
+          data_for(file_attribute).each { |row| f.puts row.to_csv(write_converters: klass.write_converters) }
         end
+      end
+    end
+
+    def write_manifest(zipfile)
+      zipfile.get_output_stream(Manifest.filename) do |f|
+        f.puts Manifest.header_fields.to_csv
+        build_manifest.to_a.each { |row| f.puts row.to_csv }
       end
     end
 

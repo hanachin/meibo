@@ -95,6 +95,44 @@ RSpec.describe Meibo::Roster do
         Zip::File.open(path) { |zipfile| expect(zipfile.read("note.txt")).to eq("preserved") }
       end
     end
+
+    it "removes stale CSV entries that are now absent without removing unrelated entries" do
+      profile = Meibo::Profiles["OneRoster Japan Profile 第2版"]
+      roster = described_class.from_buffer(roster_io, profile: profile)
+      replacement = described_class.new(
+        profile: profile,
+        manifest_properties: roster.manifest_properties,
+        academic_sessions: roster.academic_sessions.to_a,
+        classes: roster.classes.to_a,
+        courses: roster.courses.to_a,
+        enrollments: roster.enrollments.to_a,
+        organizations: roster.organizations.to_a,
+        roles: roster.roles.to_a,
+        user_profiles: roster.user_profiles.to_a,
+        users: roster.users.to_a
+      )
+
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "roster.zip")
+        roster.write_to_file(path)
+        Zip::File.open(path) do |zipfile|
+          expect(zipfile.find_entry("demographics.csv")).not_to be_nil
+          zipfile.get_output_stream("note.txt") { |file| file.write("preserved") }
+        end
+
+        replacement.write_to_file(path)
+
+        Zip::File.open(path) do |zipfile|
+          manifest = Meibo::Manifest.parse(zipfile.read("manifest.csv"))
+          expect(manifest.file_demographics).to eq("absent")
+          expect(zipfile.find_entry("demographics.csv")).to be_nil
+          expect(zipfile.read("note.txt")).to eq("preserved")
+        end
+        imported_roster = described_class.from_file(path, profile: profile)
+        expect(imported_roster.demographics).to be_empty
+        expect(imported_roster.users.map(&:to_h)).to eq(roster.users.map(&:to_h))
+      end
+    end
   end
 
   describe "userMasterIdentifier validation when reading" do
