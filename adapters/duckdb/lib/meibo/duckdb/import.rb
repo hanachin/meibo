@@ -15,6 +15,18 @@ module Meibo
           @rules = schema.model.converters
         end
 
+        # Even in strict mode, DuckDB skips blank rows and accepts an extra
+        # trailing delimiter. Check simple rows without allocating fields.
+        # Let Ruby CSV handle quoting and embedded newlines.
+        def check_structure(path)
+          width = @schema.columns.size
+          File.foreach(path, @schema.row_separator, encoding: CSV_ENCODING) do |line|
+            return check_quoted_rows(path, width) if line.include?('"')
+
+            raise InvalidInput, "Wrong number of columns in #{@schema.name}" unless line.count(",") + 1 == width
+          end
+        end
+
         def create_table(table)
           raw = @schema.columns.each_index.map { |index| "'c#{index}': 'VARCHAR'" }
           selected = @schema.columns.each_with_index.map do |column, index|
@@ -29,6 +41,12 @@ module Meibo
         end
 
         private
+
+        def check_quoted_rows(path, width)
+          CSV.foreach(path, encoding: CSV_ENCODING) do |row|
+            raise InvalidInput, "Wrong number of columns in #{@schema.name}" unless row.size == width
+          end
+        end
 
         def applies?(rule, column)
           @rules[rule]&.include?(column)
@@ -84,8 +102,9 @@ module Meibo
 
           errors = []
           errors << "(#{raw} IS NOT NULL AND (#{value}) IS NULL)" if value != raw
-          errors << "NOT regexp_full_match(trim(#{raw}), '[+-]?[0-9](_?[0-9])*')" if applies?(:integer, column) || applies?(:year, column)
-          errors << "NOT regexp_full_match(upper(trim(#{raw})), '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)?')" if applies?(:datetime, column)
+          errors << "NOT regexp_full_match(#{raw}, '[[:space:]]*[+-]?[0-9](_?[0-9])*[[:space:]]*')" if applies?(:integer, column) || applies?(:year, column)
+          errors << "NOT regexp_full_match(#{raw}, '#{Schema::DATE_FORMAT}')" if applies?(:date, column)
+          errors << "NOT regexp_full_match(upper(trim(#{raw})), '#{Schema::TIMESTAMP_FORMAT}')" if applies?(:datetime, column)
           errors
         end
 
