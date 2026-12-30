@@ -66,7 +66,8 @@ built-in profiles, continue to allow duplicates.
 
 Use `Meibo::Diff.compare` to report changes without constructing roster models.
 The default Ruby backend keeps both snapshots in memory and is intended for
-small files. Keep using `Roster.open` for custom models and their associations.
+small files. For large files use the [optional DuckDB adapter](adapters/duckdb/README.md).
+Keep using `Roster.open` for custom models and their associations.
 
 ```ruby
 profile = Meibo::Profiles["IMS OneRoster: CSV Binding Final Release v1.2.1"]

@@ -33,6 +33,12 @@ module Meibo
       def backend_class(name)
         return RubyBackend if name == :ruby
 
+        if name == :duckdb
+          return DuckDBBackend if defined?(DuckDBBackend)
+
+          raise NotSupportedError, "Install meibo-duckdb and require meibo/duckdb to use the DuckDB backend"
+        end
+
         raise ArgumentError, "Unknown comparison backend"
       end
     end

@@ -26,3 +26,29 @@ jobs:
         bundler-cache: true
     - name: Run the default task
       run: bundle exec rake
+
+  duckdb:
+    runs-on: ubuntu-latest
+    name: DuckDB (Ruby ${{ matrix.ruby }})
+    strategy:
+      matrix:
+        ruby: ['3.4.10', '4.0.6']
+    env:
+      BUNDLE_GEMFILE: adapters/duckdb/Gemfile
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Install libduckdb 2.0.1
+      run: |
+        mkdir -p "$RUNNER_TEMP/duckdb"
+        cd "$RUNNER_TEMP/duckdb"
+        curl -fsSL --retry 3 https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-shared-libs-linux-amd64.tar.gz -o duckdb.tar.gz
+        echo "e25502612fed533a243b61f23a2a574daad030e7e88906222a5f0ab30d06769e  duckdb.tar.gz" | sha256sum --check
+        tar xzf duckdb.tar.gz
+        echo "LD_LIBRARY_PATH=$PWD" >> "$GITHUB_ENV"
+        echo "BUNDLE_BUILD__DUCKDB=--with-duckdb-include=$PWD --with-duckdb-lib=$PWD" >> "$GITHUB_ENV"
+    - name: Set up Ruby
+      uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+      with:
+        ruby-version: ${{ matrix.ruby }}
+        bundler-cache: true
+    - run: bundle exec rspec adapters/duckdb/spec
