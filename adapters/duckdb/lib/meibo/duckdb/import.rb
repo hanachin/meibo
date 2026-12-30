@@ -6,6 +6,8 @@ module Meibo
       # All identifiers are generated from positions or trusted profile
       # attributes. No ZIP names, CSV headers or field values become SQL.
       class Import
+        FULLY_QUOTED = /\A"[^"\r\n]*"(?:,"[^"\r\n]*")*\z/
+
         def self.column_name(column, index)
           column.is_a?(Symbol) ? "m_#{column}" : "extension_#{index}"
         end
@@ -17,12 +19,16 @@ module Meibo
 
         # Even in strict mode, DuckDB skips blank rows and accepts an extra
         # trailing delimiter. Check simple rows without allocating fields.
-        # Let Ruby CSV handle quoting and embedded newlines.
+        # Count delimiters for plain rows, pairs of quotes for simple fully
+        # quoted rows. Leave mixed quoting, escaped quotes and newlines to CSV.
         def check_structure(path)
           width = @schema.columns.size
-          File.foreach(path, @schema.row_separator, encoding: CSV_ENCODING) do |line|
-            return check_quoted_rows(path, width) if line.include?('"')
+          File.foreach(path, @schema.row_separator, encoding: CSV_ENCODING, chomp: true) do |line|
+            if line.include?('"')
+              next if line.count('"') == width * 2 && FULLY_QUOTED.match?(line)
 
+              return check_quoted_rows(path, width)
+            end
             raise InvalidInput, "Wrong number of columns in #{@schema.name}" unless line.count(",") + 1 == width
           end
         end

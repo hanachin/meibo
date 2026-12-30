@@ -197,6 +197,15 @@ RSpec.shared_examples "a Bulk comparison backend" do
     end
   end
 
+  it "checks fully quoted CRLF records including commas and empty fields" do
+    original = users(user(grades: "1,2"))
+    quoted = CSV.parse(original.fetch(:file_users)).map { |row| row.to_csv(force_quotes: true, row_sep: "\r\n") }.join
+    expect(compare(original, { file_users: quoted }) { |diff| diff.each_change.to_a }).to be_empty
+
+    extra = %(#{quoted.chomp},""\r\n)
+    expect { compare(original, { file_users: extra }, &:summary) }.to raise_error(Meibo::Diff::InvalidInput)
+  end
+
   it "cleans up the job directory on a full temporary volume" do
     Dir.mktmpdir do |dir|
       allow(Dir).to receive(:tmpdir).and_return(dir)
