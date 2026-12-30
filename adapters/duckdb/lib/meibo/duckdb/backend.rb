@@ -6,7 +6,9 @@ module Meibo
       def initialize(directory, memory_limit_mib: 256, threads: 2)
         @directory = directory
         @schemas = {}
+        @available = {}
         @output_id = 0
+        @readers = []
         config = configuration(memory_limit_mib, threads)
         @database = ::DuckDB::Database.open(File.join(directory, "snapshots.db"), config: config)
         @connection = @database.connect
@@ -16,8 +18,10 @@ module Meibo
       end
 
       def close
-        @connection&.disconnect
+        @readers.each(&:close)
+        @readers.clear
       ensure
+        @connection&.disconnect
         @database&.close
       end
 
@@ -36,6 +40,7 @@ module Meibo
       end
 
       def validate(side, schemas, profile)
+        @available[side] = schemas.keys
         Validation.new(@connection, side, schemas).check(profile)
       end
 
@@ -70,7 +75,35 @@ module Meibo
         end
       end
 
+      def each_preloaded(table, projections)
+        query = BatchQuery.new(table, @available)
+        copy_rows(query.preload(projections)) do |values|
+          change = change_for(table, *values.shift(3))
+          before = decode_projections(projections, values)
+          after = decode_projections(projections, values)
+          yield change, before, after
+        end
+      end
+
+      def each_related(table, side, projection)
+        return unless @available.fetch(side).include?(projection.target)
+
+        query = BatchQuery.new(table, @available)
+        copy_rows(query.related(side, projection)) do |values|
+          parent_id = values.shift
+          yield Related.new(parent_id.freeze, projection.decode(values))
+        end
+      end
+
       private
+
+      def decode_projections(projections, values)
+        projections.transform_values do |projection|
+          present = values.shift
+          fields = values.shift(projection.fields.size)
+          projection.decode(fields) if present
+        end
+      end
 
       def configuration(memory, threads)
         raise ArgumentError, "Expected positive integers for memory_limit_mib and threads" unless [memory, threads].all? { |value| value.is_a?(Integer) && value.positive? }
@@ -97,7 +130,13 @@ module Meibo
         @output_id += 1
         path = File.join(@directory, "output-#{@output_id}.csv")
         @connection.query("COPY (#{sql}) TO ? (FORMAT CSV, HEADER false)", path)
-        CSV.foreach(path, encoding: CSV_ENCODING, &)
+        CSV.open(path, encoding: CSV_ENCODING) do |csv|
+          # An Enumerator suspended at #next can outlive this call's ensure.
+          @readers << csv
+          csv.each(&)
+        ensure
+          @readers.delete(csv)
+        end
       ensure
         FileUtils.rm_f(path)
       end

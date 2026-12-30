@@ -112,6 +112,69 @@ match rates in both directions, add e.g. `minimum_overlap: { users: 0.9 }` to
   generates a Delta, or advances your baseline. Advance it only after a
   successful import.
 
+### Read related rows in batches
+
+Use `each_change_batch` inside the comparison block to select single related
+records. The related record itself need not have changed. For example, when
+an enrollment changes users, the old and new user IDs come from the
+respective snapshots.
+
+```ruby
+diff.each_change_batch(
+  table: :enrollments, size: 1_000,
+  preload: { user: [:sourced_id], classroom: [:sourced_id], school: [:sourced_id] }
+) do |batch|
+  batch.each do |change|
+    before = batch.related(change, :user, side: :before)
+    after = batch.related(change, :user, side: :after)
+    compare_links(change, before, after)
+  end
+end
+```
+
+`batch.related` performs no I/O. It returns a frozen hash of the requested
+fields, or `nil` for a missing side or optional relationship. Asking for a
+relation that was not requested raises `Meibo::Diff::NotPreloadedError`.
+Choose scalar profile attribute names as symbols. Passwords, lists,
+`date_last_modified` and arbitrary extensions are excluded. Only select
+personal data you need. These hashes never use `Meibo.current_roster`.
+
+A user's name change does not itself change an enrollment row. To find
+enrollments of changed users, use `each_related_batch` separately for each
+collection and side.
+
+```ruby
+diff.each_related_batch(
+  from: :users, relation: :enrollments, side: :after,
+  fields: %i[sourced_id class_sourced_id role], size: 1_000
+) do |rows|
+  rows.each { |row| process_enrollment(row.parent_id, row.record) }
+end
+```
+
+Here `size` limits child rows. One parent can span multiple batches.
+The default projection is `[:sourced_id]`. Reverse lookups are ordered by
+parent and child ID. List references such as `agents` and `terms` retain
+their original order and duplicates. Inspect `summary` first to distinguish
+absent tables from empty results.
+
+| Changed table | Single records for preload | Collections for each_related_batch |
+|---|---|---|
+| academic_sessions | parent | children |
+| classes | school, course | enrollments, terms |
+| courses | organization, school_year | classes |
+| demographics | user | |
+| enrollments | user, classroom, school | |
+| organizations | parent | children, classes, courses, enrollments, roles |
+| roles | user, organization, user_profile | |
+| user_profiles | user | roles |
+| users | primary_organization, demographic, home_classroom (Japanese profiles) | agents, enrollments, roles, user_profiles |
+
+With DuckDB, each traversal uses one ordered export for the requested
+relationships, independent of batch size. Iterate within `Diff.compare` and
+release batches as you go. Repeating an entire traversal inside a loop will
+repeat the export.
+
 ## Development
 
 After checking out the repo, run `bin/setup` to install dependencies. Then, run `rake spec` to run the tests. You can also run `bin/console` for an interactive prompt that will allow you to experiment.

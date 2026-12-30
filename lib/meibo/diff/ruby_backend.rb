@@ -56,12 +56,46 @@ module Meibo
         @changes.fetch(table).each(&)
       end
 
+      def each_preloaded(table, projections)
+        each_change(table) do |change|
+          yield change, lookup(:before, change, projections), lookup(:after, change, projections)
+        end
+      end
+
+      def each_related(table, side, projection, &)
+        rows = @rows.fetch(side)
+        target = rows.fetch(projection.target, {})
+        if projection.kind == :list
+          each_change(table) do |change|
+            ids = rows.dig(table, change.id, projection.key)
+            ids&.each { |id| yield Related.new(change.id, projection.project(target.fetch(id))) }
+          end
+        else
+          each_child(table, target, projection, &)
+        end
+      end
+
       def close
         @changes.clear
         @rows.clear
       end
 
       private
+
+      def each_child(table, target, projection)
+        changed = @changes.fetch(table).to_set(&:id)
+        children = target.each_value.select { |row| changed.include?(row[projection.key]) }
+        children.sort_by! { |row| [row.fetch(projection.key), row.fetch(:sourced_id)] }
+        children.each { |row| yield Related.new(row.fetch(projection.key).freeze, projection.project(row)) }
+      end
+
+      def lookup(side, change, projections)
+        row = @rows.dig(side, change.table, change.id)
+        projections.transform_values do |projection|
+          key = row&.fetch(projection.key)
+          projection.project(@rows.dig(side, projection.target, key)) if key
+        end
+      end
 
       def build_changes(schema, before, after)
         table = schema.name

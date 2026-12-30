@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
 require_relative "comparison_archives"
+require_relative "batch_contract"
 
 RSpec.shared_examples "a Bulk comparison backend" do
+  it_behaves_like "batched comparison results"
+
   it "ignores row order, keeps zeroes in IDs and reports only changed header names in CSV order" do
     old = users(user("01"), user("02"), user("1"))
     current = users(user("1", given_name: "新", email: "test@example.test"), user("01"), user("03"))
