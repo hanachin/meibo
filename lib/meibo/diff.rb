@@ -6,6 +6,9 @@ module Meibo
   module Diff
     class InvalidInput < Meibo::Error; end
 
+    class NotPreloadedError < Meibo::Error; end
+
+    Related = Data.define(:parent_id, :record)
     Change = Data.define(:table, :id, :kind, :fields)
 
     class << self
@@ -20,7 +23,7 @@ module Meibo
           source = Source.new(profile, store, directory)
           before = source.read(previous_zip, :before)
           after = source.read(current_zip, :after)
-          report = Report.new(store, policy, before, after)
+          report = Report.new(store, policy, before, after, profile)
           yield report
         ensure
           report&.close
