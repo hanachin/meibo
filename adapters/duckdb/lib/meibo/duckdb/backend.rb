@@ -27,7 +27,9 @@ module Meibo
 
       def load_table(side, schema, path)
         table = "#{side}_#{schema.name}"
-        @connection.query(Import.new(schema).create_table(table), path)
+        importer = Import.new(schema)
+        importer.check_structure(path)
+        @connection.query(importer.create_table(table), path)
         count, distinct = @connection.query("SELECT count(*), count(DISTINCT m_sourced_id) FROM #{table}").first
         raise InvalidInput, "Missing or duplicate sourcedId in #{schema.name}" unless count == distinct
 
@@ -130,7 +132,9 @@ module Meibo
         @output_id += 1
         path = File.join(@directory, "output-#{@output_id}.csv")
         @connection.query("COPY (#{sql}) TO ? (FORMAT CSV, HEADER false)", path)
-        CSV.open(path, encoding: CSV_ENCODING) do |csv|
+        # COPY writes LF between rows. Autodetection could pick up an embedded
+        # CRLF in the first quoted ID or projected value instead.
+        CSV.open(path, encoding: CSV_ENCODING, row_sep: "\n") do |csv|
           # An Enumerator suspended at #next can outlive this call's ensure.
           @readers << csv
           csv.each(&)

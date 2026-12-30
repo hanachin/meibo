@@ -98,6 +98,12 @@ match rates in both directions, add e.g. `minimum_overlap: { users: 0.9 }` to
 * Both inputs are checked before the block runs. Invalid Bulk data, duplicate
   IDs, missing references, contradictory manifests, Delta and unsupported
   tables raise errors. A table absent from both inputs is omitted.
+* The comparison rejects blank records, inconsistent row widths, invalid
+  calendar dates and trailing text on dates. It compares timestamps as
+  instants and preserves list order. Use explicit UTC offsets in the input
+  for reproducible results. Empty fields and `NULL` are equivalent.
+  Large numeric-looking IDs stay strings. Numeric fields such as
+  `schoolYear` must fit a signed 128-bit integer.
 * `summary` is keyed by table and includes `before_count`, `after_count`,
   `matched_count`, `before_match_rate`, `after_match_rate`, `added_count`,
   `updated_count`, `removed_candidate_count` and `hold_reason`. Unavailable
@@ -174,6 +180,48 @@ With DuckDB, each traversal uses one ordered export for the requested
 relationships, independent of batch size. Iterate within `Diff.compare` and
 release batches as you go. Repeating an entire traversal inside a loop will
 repeat the export.
+
+### Adopt comparisons alongside a model-based import
+
+`Roster.open`, `Roster.from_file`, `Roster.from_buffer` and the reader APIs
+continue to use the configured models and collections. Keep using them if
+your code depends on custom parsing, validation, model methods or object
+identity. The comparison API rejects custom models and collections.
+
+First run comparisons alongside the existing import without changing the
+baseline. Check counts, IDs, changed columns and any holds against your
+provider's data. If your custom models use the same IDs and comparison
+rules as a supported profile, you can narrow the work done by a user-row
+import while keeping the current model objects.
+
+```ruby
+require "meibo/duckdb"
+
+ids = Meibo::Diff.compare(previous_zip, current_zip,
+  profile: comparison_profile, scope: scope, backend: :duckdb
+) do |diff|
+  next if diff.on_hold?
+
+  diff.each_change(table: :users).filter_map do |change|
+    change.id unless change.kind == :removed_candidate
+  end
+end
+
+if ids && !ids.empty?
+  Meibo::Roster.open(current_zip, profile: application_profile) do |roster|
+    ids.each { |id| import_user(roster.users.find(id)) }
+  end
+end
+```
+
+This still loads one full roster and retains the selected IDs. If changes
+to roles or enrollments should trigger imports too, handle those tables
+separately. Resolve associations within each generation's own `Roster.open`
+block. They use `Meibo.current_roster` at call time. To roll back, resume
+the original full import from the last successful baseline.
+
+See the [synthetic workload and measurements](benchmark/README.md) for
+reproducible checks with 100,000 users and one million enrollments.
 
 ## Development
 

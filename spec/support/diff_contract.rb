@@ -52,6 +52,30 @@ RSpec.shared_examples "a Bulk comparison backend" do
     expect(compare(old, current) { |diff| diff.each_change.to_a }).to be_empty
   end
 
+  it "rejects trailing data on calendar dates and impossible timestamps before yielding" do
+    rows = roster_rows
+    rows[:file_academic_sessions].first[:start_date] = "2025-04-01invalid"
+    [files_for(rows), users(user(date_last_modified: "2025-02-29T09:00:00Z"))].each do |bad|
+      expect { compare({}, bad) { raise "partial output" } }.to raise_error(Meibo::Diff::InvalidInput)
+    end
+  end
+
+  it "compares school years numerically, including surrounding whitespace" do
+    rows = roster_rows
+    rows[:file_academic_sessions].first[:school_year] = "\t02025\t"
+    expect(compare(files_for(roster_rows), files_for(rows)) { |diff| diff.each_change.to_a }).to be_empty
+  end
+
+  it "keeps embedded CRLFs in the first output ID and selected fields" do
+    previous = users(user("a\r\nb"), user("c"))
+    current = users(user("a\r\nb", agent_sourced_ids: "c"), user("c", given_name: "New\r\nName"))
+    compare(previous, current) do |diff|
+      expect(diff.each_change.first.id).to eq("a\r\nb")
+      args = { from: :users, relation: :agents, side: :after, fields: [:given_name] }
+      expect(diff.each_related_batch(**args).first.first.record).to eq(given_name: "New\r\nName")
+    end
+  end
+
   it "compares extensions without putting values or delimiters into the change format" do
     key = "metadata.example,custom"
     old = users(user("a,\"b", key => "01", password: "secret"), extensions: [key])
@@ -164,6 +188,31 @@ RSpec.shared_examples "a Bulk comparison backend" do
     end
     expect { compare(users(user), { file_users: header.downcase }, &:summary) }.to raise_error(Meibo::MissingHeaderFieldsError)
     expect { compare(users(user), { file_users: Meibo::User.header_fields.reverse.to_csv }, &:summary) }.to raise_error(Meibo::ScrambledHeaderFieldsError)
+  end
+
+  it "rejects blank records, trailing delimiters and stray quotes in otherwise valid tables" do
+    csv = users(user).fetch(:file_users)
+    ["#{csv}\n", "#{csv.chomp},\n", csv.sub("Test", 'Te"st')].each do |input|
+      expect { compare({}, { file_users: input }) { raise "partial output" } }.to raise_error(Meibo::Diff::InvalidInput)
+    end
+  end
+
+  it "checks fully quoted CRLF records including commas and empty fields" do
+    original = users(user(grades: "1,2"))
+    quoted = CSV.parse(original.fetch(:file_users)).map { |row| row.to_csv(force_quotes: true, row_sep: "\r\n") }.join
+    expect(compare(original, { file_users: quoted }) { |diff| diff.each_change.to_a }).to be_empty
+
+    extra = %(#{quoted.chomp},""\r\n)
+    expect { compare(original, { file_users: extra }, &:summary) }.to raise_error(Meibo::Diff::InvalidInput)
+  end
+
+  it "cleans up the job directory on a full temporary volume" do
+    Dir.mktmpdir do |dir|
+      allow(Dir).to receive(:tmpdir).and_return(dir)
+      allow(IO).to receive(:copy_stream).and_raise(Errno::ENOSPC)
+      expect { compare(users(user), {}) { raise "partial output" } }.to raise_error(Errno::ENOSPC)
+      expect(Dir.children(dir)).to be_empty
+    end
   end
 
   it "checks references and constraints on both snapshots before exposing any changes" do
