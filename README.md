@@ -25,8 +25,7 @@ Or install it yourself as:
 Meibo.default_profile = Meibo::Profiles["学習eポータル標準モデル Ver. 3.00"]
 
 # Then open OneRoster file
-file = File.open('oneroster.zip')
-Meibo::Roster.from_file(file) do |roster|
+Meibo::Roster.open("oneroster.zip") do |roster|
   roster.users.each do |user|
     import_user_to_your_system(user)
   end
@@ -62,6 +61,55 @@ The same setting applies to `Meibo::Roster.from_buffer` and
 in an application, set `Meibo.default_profile = profile` during initialization.
 Profiles with `allow_duplicate_user_master_identifiers: true`, including the
 built-in profiles, continue to allow duplicates.
+
+### Compare two Bulk ZIPs
+
+Use `Meibo::Diff.compare` to report changes without constructing roster models.
+The default Ruby backend keeps both snapshots in memory and is intended for
+small files. Keep using `Roster.open` for custom models and their associations.
+
+```ruby
+profile = Meibo::Profiles["IMS OneRoster: CSV Binding Final Release v1.2.1"]
+tables = %i[users organizations roles]
+snapshot = { source: "example-sis", coverage: "district-a", complete: tables }
+scope = { before: snapshot, after: snapshot, stable_ids: tables }
+
+Meibo::Diff.compare("previous.zip", "current.zip", profile: profile, scope: scope) do |diff|
+  diff.summary.each { |table, stats| report_counts(table, stats) }
+  next if diff.on_hold?
+
+  diff.each_change do |change|
+    report_change(change.table, change.id, change.kind, change.fields)
+  end
+end
+```
+
+Give each snapshot its actual provider, coverage and complete tables. Only
+include tables in `stable_ids` if the provider maintains their `sourcedId`
+values across snapshots. Use the collection names in `Meibo::Roster::TABLES.values`.
+The default holds tables with no shared IDs. To set provider-specific minimum
+match rates in both directions, add e.g. `minimum_overlap: { users: 0.9 }` to
+`scope`. An explicit zero permits a complete change of IDs for that table.
+
+* The comparison supports the built-in OneRoster 1.2.1, Japan K-12 and Japanese
+  interoperability standard V6 models. Choose the profile explicitly. The
+  manifest version alone cannot distinguish all profiles.
+* Both inputs are checked before the block runs. Invalid Bulk data, duplicate
+  IDs, missing references, contradictory manifests, Delta and unsupported
+  tables raise errors. A table absent from both inputs is omitted.
+* `summary` is keyed by table and includes `before_count`, `after_count`,
+  `matched_count`, `before_match_rate`, `after_match_rate`, `added_count`,
+  `updated_count`, `removed_candidate_count` and `hold_reason`. Unavailable
+  counts are `nil`. A change in source, coverage or extension columns, an
+  absent or incomplete table, or uncertain ID continuity holds that table.
+  Held tables yield no changes. Other tables remain available for inspection.
+* Inside the block, `each_change` accepts an optional `table:` filter. Changes
+  are ordered by table and string ID. Updates (`:updated`) carry changed CSV
+  headers in file order, including extensions. `:added` and `:removed_candidate`
+  have empty field lists. No field values are included. Treat IDs as sensitive.
+* A removal is a candidate for review. The library never deletes records,
+  generates a Delta, or advances your baseline. Advance it only after a
+  successful import.
 
 ## Development
 

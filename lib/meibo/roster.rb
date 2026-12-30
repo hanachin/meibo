@@ -5,19 +5,21 @@ require "csv"
 
 module Meibo
   class Roster
+    TABLES = {
+      file_academic_sessions: :academic_sessions,
+      file_classes: :classes,
+      file_courses: :courses,
+      file_demographics: :demographics,
+      file_enrollments: :enrollments,
+      file_orgs: :organizations,
+      file_roles: :roles,
+      file_user_profiles: :user_profiles,
+      file_users: :users
+    }.freeze
+
     class << self
       def file_attribute_name_to_data_attribute_name(file_attribute)
-        {
-          file_academic_sessions: :academic_sessions,
-          file_classes: :classes,
-          file_courses: :courses,
-          file_demographics: :demographics,
-          file_enrollments: :enrollments,
-          file_orgs: :organizations,
-          file_roles: :roles,
-          file_user_profiles: :user_profiles,
-          file_users: :users
-        }[file_attribute]
+        TABLES[file_attribute]
       end
 
       def from_file(file_path, profile: Meibo.current_profile)
@@ -43,56 +45,9 @@ module Meibo
       private
 
       def read_data(reader, profile)
-        begin
-          manifest = reader.manifest
-        rescue CsvFileNotFoundError
-          raise NotSupportedError, "OneRoster 1.0はサポートしていません"
-        rescue StandardError
-          raise NotSupportedError, "#{Meibo::Manifest.filename}の読み込みに失敗しました"
-        end
-
-        validate_manifest_version(profile, manifest.manifest_version)
-        validate_oneroster_version(profile, manifest.oneroster_version)
-        validate_supported_processing_mode(manifest)
-        validate_absent_files(reader, manifest.filenames(processing_mode: ProcessingMode.absent))
-        validate_bulk_files(reader, manifest.filenames(processing_mode: ProcessingMode.bulk))
-
+        manifest = reader.validated_manifest
         data_attributes = reader.load_bulk_files.transform_keys { |file_attribute| file_attribute_name_to_data_attribute_name(file_attribute) }
         new(manifest_properties: manifest.to_h, profile: profile, **data_attributes).tap(&:check_semantically_consistent)
-      end
-
-      def validate_absent_files(reader, absent_filenames)
-        absent_filenames.each do |absent_filename|
-          next unless reader.file_entry?(absent_filename)
-
-          raise NotSupportedError, "#{absent_filename}が存在します"
-        end
-      end
-
-      def validate_bulk_files(reader, bulk_filenames)
-        bulk_filenames.each do |bulk_filename|
-          next if reader.file_entry?(bulk_filename)
-
-          raise NotSupportedError, "#{bulk_filename}が存在しません"
-        end
-      end
-
-      def validate_manifest_version(profile, manifest_version)
-        return if manifest_version == profile.manifest_version
-
-        raise NotSupportedError, "manifest.version: #{manifest_version}はサポートしていません"
-      end
-
-      def validate_oneroster_version(profile, oneroster_version)
-        return if oneroster_version == profile.oneroster_version
-
-        raise NotSupportedError, "oneroster.version: #{oneroster_version}はサポートしていません"
-      end
-
-      def validate_supported_processing_mode(manifest)
-        return if manifest.file_attributes(processing_mode: ProcessingMode.delta).empty?
-
-        raise NotSupportedError, "DELTAはサポートしていません"
       end
     end
 

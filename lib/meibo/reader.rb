@@ -106,6 +106,24 @@ module Meibo
       end
     end
 
+    def validated_manifest
+      begin
+        data = manifest
+      rescue CsvFileNotFoundError
+        raise NotSupportedError, "OneRoster 1.0はサポートしていません"
+      rescue StandardError
+        raise NotSupportedError, "#{Meibo::Manifest.filename}の読み込みに失敗しました"
+      end
+
+      validate_manifest_version(data.manifest_version)
+      validate_oneroster_version(data.oneroster_version)
+      validate_supported_processing_mode(data)
+      validate_absent_files(data.filenames(processing_mode: ProcessingMode.absent))
+      validate_bulk_files(data.filenames(processing_mode: ProcessingMode.bulk))
+
+      data
+    end
+
     def load_bulk_files
       bulk_file_attributes = manifest.file_attributes(processing_mode: ProcessingMode.bulk)
       bulk_file_attributes.to_h { |file_attribute| [file_attribute, read_data(file_attribute)&.to_a] }.compact
@@ -118,6 +136,40 @@ module Meibo
     end
 
     private
+
+    def validate_absent_files(absent_filenames)
+      absent_filenames.each do |absent_filename|
+        next unless file_entry?(absent_filename)
+
+        raise NotSupportedError, "#{absent_filename}が存在します"
+      end
+    end
+
+    def validate_bulk_files(bulk_filenames)
+      bulk_filenames.each do |bulk_filename|
+        next if file_entry?(bulk_filename)
+
+        raise NotSupportedError, "#{bulk_filename}が存在しません"
+      end
+    end
+
+    def validate_manifest_version(manifest_version)
+      return if manifest_version == profile.manifest_version
+
+      raise NotSupportedError, "manifest.version: #{manifest_version}はサポートしていません"
+    end
+
+    def validate_oneroster_version(oneroster_version)
+      return if oneroster_version == profile.oneroster_version
+
+      raise NotSupportedError, "oneroster.version: #{oneroster_version}はサポートしていません"
+    end
+
+    def validate_supported_processing_mode(manifest)
+      return if manifest.file_attributes(processing_mode: ProcessingMode.delta).empty?
+
+      raise NotSupportedError, "DELTAはサポートしていません"
+    end
 
     def read_data(file_attribute, &)
       filename = Manifest.filename_for(file_attribute)
